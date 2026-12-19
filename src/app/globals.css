@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Pharmly design tokens: dark teal sidebar, lime accent, light neutral surfaces. */
+@theme {
+  --color-teal-900: #0b2f2c;
+  --color-teal-800: #0f3d38;
+  --color-teal-700: #15524b;
+  --color-lime-400: #d6f25f;
+  --color-lime-500: #c4e33e;
+  --color-surface: #f4f6f5;
+  --color-ink: #13201e;
+  --color-muted: #6b7a77;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+}
