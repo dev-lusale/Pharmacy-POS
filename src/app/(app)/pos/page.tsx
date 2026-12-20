@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireSection } from "@/lib/guard";
 import { queryOne } from "@/lib/db";
+import { getBusinessType } from "@/lib/business";
 import { PosTerminal } from "@/components/pos/pos-terminal";
 import { PageHeader } from "@/components/ui";
 
@@ -12,12 +13,17 @@ export default async function PosPage() {
     `SELECT tax_enabled, tax_rate FROM pharmacies WHERE id = $1`,
     [session.pharmacyId],
   );
+  const type = getBusinessType(session.businessType);
 
   return (
     <div>
       <PageHeader
         title="Point of Sale"
-        description="Search by name, SKU or barcode. Expired and out-of-stock medicines cannot be sold."
+        description={
+          type.key === "pharmacy"
+            ? "Search by name, SKU or barcode. Expired and out-of-stock medicines cannot be sold."
+            : "Search by name, SKU or barcode. Expired and out-of-stock items cannot be sold."
+        }
       />
       <PosTerminal
         currency={session.currency}
@@ -25,6 +31,11 @@ export default async function PosPage() {
         taxRate={Number(tax?.tax_rate ?? 0)}
         cashier={session.name}
         pharmacyName={session.pharmacyName}
+        business={{
+          label: type.label,
+          prescriptionCheck: type.sales.prescriptionCheck,
+          buyerCategories: type.sales.buyerDetailsForCategories,
+        }}
       />
     </div>
   );

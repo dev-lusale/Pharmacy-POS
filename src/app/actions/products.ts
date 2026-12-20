@@ -1,61 +1,93 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { requireSection } from "@/lib/guard";
 import { withTransaction } from "@/lib/db";
 import type { FormState } from "@/app/actions/auth";
 import { canAccess } from "@/lib/permissions";
+import { getBusinessType } from "@/lib/business";
 
-const optionalText = z
-  .string()
-  .trim()
-  .transform((v) => (v === "" ? undefined : v));
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const productSchema = z.object({
-  name: z.string().trim().min(2, "Enter the medicine name."),
-  genericName: optionalText,
-  brandName: optionalText,
-  category: optionalText,
-  manufacturer: optionalText,
-  barcode: optionalText,
-  sku: z.string().trim().min(2, "Enter a product code (SKU)."),
-  dosageForm: optionalText,
-  strength: optionalText,
-  packSize: optionalText,
-  sellingPrice: z.coerce.number().min(0, "Selling price cannot be negative."),
-  minStock: z.coerce.number().int().min(0, "Minimum stock cannot be negative."),
-  prescriptionClass: z.enum(["otc", "prescription", "controlled"]),
-  description: optionalText,
-  // Opening batch (optional, but needed before the product can be sold)
-  batchNumber: optionalText,
-  batchQuantity: z.coerce.number().int().min(0).optional(),
-  purchasePrice: z.coerce.number().min(0).optional(),
-  expiryDate: optionalText,
-  manufacturedOn: optionalText,
-  supplier: optionalText,
-});
+function text(formData: FormData, name: string): string {
+  return String(formData.get(name) ?? "").trim();
+}
+
+function number(formData: FormData, name: string): number | null {
+  const raw = text(formData, name);
+  if (raw === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : NaN;
+}
 
 export async function createProductAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const session = await requireSection("products");
   if (!canAccess(session.role, "products")) return { error: "You do not have permission." };
+  const type = getBusinessType(session.businessType);
 
-  const parsed = productSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Check the form and try again." };
+  // Common fields
+  const name = text(formData, "name");
+  const sku = text(formData, "sku");
+  const sellingPrice = number(formData, "sellingPrice");
+  const minStock = number(formData, "minStock") ?? 0;
+  const category = text(formData, "category") || null;
+  const brandName = text(formData, "brandName") || null;
+  const barcode = text(formData, "barcode") || null;
+  const description = text(formData, "description") || null;
+
+  if (name.length < 2) return { error: "Enter the product name." };
+  if (sku.length < 2) return { error: "Enter a product code (SKU)." };
+  if (sellingPrice === null || Number.isNaN(sellingPrice) || sellingPrice < 0) {
+    return { error: "Enter a valid selling price." };
   }
-  const d = parsed.data;
+  if (!Number.isInteger(minStock) || minStock < 0) return { error: "Minimum stock must be a whole number." };
+  if (category && !type.categories.includes(category)) return { error: "Choose a category from the list." };
 
-  const hasBatch = Boolean(d.batchNumber || d.batchQuantity || d.expiryDate);
+  // Business-specific fields
+  const columns: Record<string, string | null> = {
+    generic_name: null,
+    manufacturer: null,
+    dosage_form: null,
+    strength: null,
+    pack_size: null,
+  };
+  const attributes: Record<string, string> = {};
+  for (const field of type.fields) {
+    const value = text(formData, field.key);
+    if (field.required && !value) return { error: `Enter ${field.label.toLowerCase()}.` };
+    if (!value) continue;
+    if (field.store.kind === "column") columns[field.store.column] = value;
+    else attributes[field.store.key] = value;
+  }
+
+  // Prescription class (pharmacy only)
+  let prescriptionClass = "otc";
+  if (type.prescriptionClasses) {
+    const chosen = text(formData, "prescriptionClass") || "otc";
+    if (!type.prescriptionClasses.some((c) => c.value === chosen)) return { error: "Choose a valid prescription class." };
+    prescriptionClass = chosen;
+  }
+
+  // Opening batch (optional, but required before the product can be sold)
+  const batchNumber = text(formData, "batchNumber");
+  const batchQuantity = number(formData, "batchQuantity");
+  const purchasePrice = number(formData, "purchasePrice") ?? 0;
+  const expiryDate = text(formData, "expiryDate");
+  const manufacturedOn = text(formData, "manufacturedOn") || null;
+  const supplier = text(formData, "supplier") || null;
+  const hasBatch = Boolean(batchNumber || batchQuantity || expiryDate);
+
   if (hasBatch) {
-    if (!d.batchNumber) return { error: "Enter the batch number." };
-    if (!d.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(d.expiryDate)) {
-      return { error: "Enter a valid expiry date." };
+    if (!batchNumber) return { error: "Enter the batch number." };
+    if (!batchQuantity || batchQuantity <= 0 || !Number.isInteger(batchQuantity)) {
+      return { error: "Enter the quantity received as a whole number." };
     }
-    if (new Date(d.expiryDate) <= new Date(new Date().toDateString())) {
+    if (purchasePrice < 0) return { error: "Purchase price cannot be negative." };
+    if (type.batch.expiry === "required" && !expiryDate) return { error: "Enter the expiry date for this batch." };
+    if (expiryDate && !DATE.test(expiryDate)) return { error: "Enter a valid expiry date." };
+    if (expiryDate && new Date(expiryDate) <= new Date(new Date().toDateString())) {
       return { error: "The expiry date must be in the future. Expired stock cannot be added for sale." };
     }
-    if (!d.batchQuantity || d.batchQuantity <= 0) return { error: "Enter the quantity received." };
   }
 
   try {
@@ -63,30 +95,31 @@ export async function createProductAction(_prev: FormState, formData: FormData):
       const product = await client.query<{ id: string }>(
         `INSERT INTO products
            (pharmacy_id, name, generic_name, brand_name, category, manufacturer, barcode, sku,
-            dosage_form, strength, pack_size, selling_price, min_stock, prescription_class, description)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            dosage_form, strength, pack_size, selling_price, min_stock, prescription_class, description, attributes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING id`,
         [
           session.pharmacyId,
-          d.name,
-          d.genericName ?? null,
-          d.brandName ?? null,
-          d.category ?? null,
-          d.manufacturer ?? null,
-          d.barcode ?? null,
-          d.sku,
-          d.dosageForm ?? null,
-          d.strength ?? null,
-          d.packSize ?? null,
-          d.sellingPrice,
-          d.minStock,
-          d.prescriptionClass,
-          d.description ?? null,
+          name,
+          columns.generic_name,
+          brandName,
+          category,
+          columns.manufacturer,
+          barcode,
+          sku,
+          columns.dosage_form,
+          columns.strength,
+          columns.pack_size,
+          sellingPrice,
+          minStock,
+          prescriptionClass,
+          description,
+          JSON.stringify(attributes),
         ],
       );
       const productId = product.rows[0].id;
 
-      if (hasBatch && d.batchNumber && d.expiryDate && d.batchQuantity) {
+      if (hasBatch) {
         const batch = await client.query<{ id: string }>(
           `INSERT INTO batches
              (pharmacy_id, product_id, batch_number, quantity, purchase_price, manufactured_on, expiry_date, supplier)
@@ -94,26 +127,26 @@ export async function createProductAction(_prev: FormState, formData: FormData):
           [
             session.pharmacyId,
             productId,
-            d.batchNumber,
-            d.batchQuantity,
-            d.purchasePrice ?? 0,
-            d.manufacturedOn ?? null,
-            d.expiryDate,
-            d.supplier ?? null,
+            batchNumber,
+            batchQuantity,
+            purchasePrice,
+            manufacturedOn,
+            expiryDate || null,
+            supplier,
           ],
         );
         await client.query(
           `INSERT INTO stock_movements
              (pharmacy_id, product_id, batch_id, quantity_change, movement_type, reference, user_id)
            VALUES ($1, $2, $3, $4, 'receipt', 'Opening stock', $5)`,
-          [session.pharmacyId, productId, batch.rows[0].id, d.batchQuantity, session.userId],
+          [session.pharmacyId, productId, batch.rows[0].id, batchQuantity, session.userId],
         );
       }
 
       await client.query(
         `INSERT INTO audit_logs (pharmacy_id, user_id, action, entity, entity_id, details)
          VALUES ($1, $2, 'product.created', 'product', $3, $4)`,
-        [session.pharmacyId, session.userId, productId, JSON.stringify({ name: d.name, sku: d.sku })],
+        [session.pharmacyId, session.userId, productId, JSON.stringify({ name, sku, businessType: type.key })],
       );
     });
   } catch (error) {

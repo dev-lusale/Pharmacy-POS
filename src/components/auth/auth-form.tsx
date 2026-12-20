@@ -3,7 +3,7 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import Link from "next/link";
-import { LayoutGrid } from "lucide-react";
+import { BUSINESS_TYPES } from "@/lib/business";
 import type { FormState } from "@/app/actions/auth";
 import { buttonClass, inputClass, labelClass } from "@/components/ui";
 
@@ -32,8 +32,9 @@ export function AuthForm({
     <div className="min-h-screen bg-teal-900 px-4 py-10 sm:flex sm:items-center sm:justify-center">
       <div className="mx-auto w-full max-w-md">
         <div className="mb-6 flex items-center gap-2.5 text-white">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lime-400 text-teal-900">
-            <LayoutGrid className="h-5 w-5" />
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-white p-1">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/pharmly-logo.svg" alt="Pharmly logo" className="h-full w-full object-contain" />
           </span>
           <span className="text-xl font-semibold">Pharmly</span>
         </div>
@@ -54,6 +55,15 @@ export function AuthForm({
                 <div>
                   <label className={labelClass} htmlFor="pharmacyName">Pharmacy name</label>
                   <input id="pharmacyName" name="pharmacyName" required className={inputClass} placeholder="e.g. Lusaka Care Pharmacy" />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="businessType">Business type</label>
+                  <select id="businessType" name="businessType" required defaultValue="pharmacy" className={inputClass}>
+                    {BUSINESS_TYPES.map((t) => (
+                      <option key={t.key} value={t.key}>{t.label}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-muted">Sets the product fields and sales rules. An administrator can change it later in Settings.</p>
                 </div>
                 <div>
                   <label className={labelClass} htmlFor="ownerName">Your full name</label>

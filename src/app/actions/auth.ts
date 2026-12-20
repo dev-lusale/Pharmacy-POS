@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createSession, destroySession, hashPassword, verifyPassword } from "@/lib/auth";
 import { query, queryOne, withTransaction } from "@/lib/db";
+import { DEFAULT_BUSINESS_TYPE, isBusinessTypeKey } from "@/lib/business";
 
 export type FormState = { error?: string; ok?: boolean } | undefined;
 
@@ -41,6 +42,7 @@ const registerSchema = z.object({
   pharmacyName: z.string().trim().min(2, "Enter the pharmacy name."),
   ownerName: z.string().trim().min(2, "Enter your full name."),
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
+  businessType: z.string().refine(isBusinessTypeKey, "Choose a business type.").default(DEFAULT_BUSINESS_TYPE),
   password: z
     .string()
     .min(10, "Use at least 10 characters.")
@@ -52,6 +54,7 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
   const parsed = registerSchema.safeParse({
     pharmacyName: formData.get("pharmacyName"),
     ownerName: formData.get("ownerName"),
+    businessType: formData.get("businessType") || DEFAULT_BUSINESS_TYPE,
     email: formData.get("email"),
     password: formData.get("password"),
   });
@@ -67,8 +70,8 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
   const passwordHash = await hashPassword(parsed.data.password);
   const userId = await withTransaction(async (client) => {
     const pharmacy = await client.query<{ id: string }>(
-      `INSERT INTO pharmacies (name, email) VALUES ($1, $2) RETURNING id`,
-      [parsed.data.pharmacyName, parsed.data.email],
+      `INSERT INTO pharmacies (name, email, business_type) VALUES ($1, $2, $3) RETURNING id`,
+      [parsed.data.pharmacyName, parsed.data.email, parsed.data.businessType],
     );
     const pharmacyId = pharmacy.rows[0].id;
     const user = await client.query<{ id: string }>(

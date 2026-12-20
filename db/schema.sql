@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS pharmacies (
   -- Tax is configurable per pharmacy and is never hardcoded in application code.
   tax_enabled             boolean NOT NULL DEFAULT false,
   tax_rate                numeric(5,2) NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+  -- Business category (pharmacy, agro, cosmetics, ...). Configuration lives in src/lib/business.
+  business_type           text NOT NULL DEFAULT 'pharmacy',
   plan                    text NOT NULL DEFAULT 'trial',
   subscription_status     text NOT NULL DEFAULT 'trialing'
                             CHECK (subscription_status IN ('trialing', 'active', 'past_due', 'cancelled')),
@@ -66,6 +68,8 @@ CREATE TABLE IF NOT EXISTS products (
                       CHECK (prescription_class IN ('otc', 'prescription', 'controlled')),
   description       text,
   active            boolean NOT NULL DEFAULT true,
+  -- Business-specific fields that have no dedicated column (e.g. shade, active ingredient).
+  attributes        jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT products_sku_unique UNIQUE (pharmacy_id, sku)
@@ -82,7 +86,8 @@ CREATE TABLE IF NOT EXISTS batches (
   quantity       integer NOT NULL CHECK (quantity >= 0),
   purchase_price numeric(12,2) NOT NULL CHECK (purchase_price >= 0),
   manufactured_on date,
-  expiry_date    date NOT NULL,
+  -- Nullable: some business types (e.g. cosmetics) do not track expiry for every batch.
+  expiry_date    date,
   supplier       text,
   created_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT batches_unique_number UNIQUE (product_id, batch_number)
@@ -126,6 +131,8 @@ CREATE TABLE IF NOT EXISTS sales (
   tax          numeric(12,2) NOT NULL DEFAULT 0,
   total        numeric(12,2) NOT NULL,
   amount_paid  numeric(12,2) NOT NULL,
+  -- Business-specific sale details, e.g. buyer name or prescription confirmation.
+  metadata     jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT sales_reference_unique UNIQUE (pharmacy_id, reference)
 );
@@ -143,7 +150,9 @@ CREATE TABLE IF NOT EXISTS sale_items (
   unit_price   numeric(12,2) NOT NULL,
   -- Cost is captured at sale time from the batch so profit uses the real purchase cost.
   unit_cost    numeric(12,2) NOT NULL,
-  line_total   numeric(12,2) NOT NULL
+  line_total   numeric(12,2) NOT NULL,
+  -- Snapshot of the product's descriptive details at sale time, e.g. "Shade 04 · 50ml".
+  details      text
 );
 CREATE INDEX IF NOT EXISTS sale_items_sale_idx ON sale_items (sale_id);
 
@@ -168,3 +177,13 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_logs_pharmacy_idx ON audit_logs (pharmacy_id, created_at);
+
+-- ---------------------------------------------------------------------------
+-- Upgrades for databases created before multi-business support.
+-- Every statement is safe to run more than once.
+-- ---------------------------------------------------------------------------
+ALTER TABLE pharmacies ADD COLUMN IF NOT EXISTS business_type text NOT NULL DEFAULT 'pharmacy';
+ALTER TABLE products   ADD COLUMN IF NOT EXISTS attributes jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE sales      ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS details text;
+ALTER TABLE batches    ALTER COLUMN expiry_date DROP NOT NULL;

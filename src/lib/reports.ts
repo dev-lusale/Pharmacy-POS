@@ -26,7 +26,7 @@ export async function getOverview(pharmacyId: string) {
          COUNT(*) FILTER (WHERE sellable = 0)::int AS out_of_stock
        FROM products p
        LEFT JOIN LATERAL (
-         SELECT COALESCE(SUM(b.quantity) FILTER (WHERE b.quantity > 0 AND b.expiry_date >= ${TODAY}), 0) AS sellable
+         SELECT COALESCE(SUM(b.quantity) FILTER (WHERE b.quantity > 0 AND (b.expiry_date IS NULL OR b.expiry_date >= ${TODAY})), 0) AS sellable
            FROM batches b WHERE b.product_id = p.id
        ) s ON true
        WHERE p.pharmacy_id = $1 AND p.active = true`,
@@ -113,11 +113,18 @@ export async function listProducts(pharmacyId: string) {
     selling_price: string;
     min_stock: number;
     prescription_class: string;
+    generic_name: string | null;
+    manufacturer: string | null;
+    dosage_form: string | null;
+    strength: string | null;
+    pack_size: string | null;
+    attributes: Record<string, string>;
     sellable: number;
     next_expiry: string | null;
   }>(
     `SELECT p.id, p.name, p.sku, p.category, p.selling_price, p.min_stock, p.prescription_class,
-            COALESCE(SUM(b.quantity) FILTER (WHERE b.quantity > 0 AND b.expiry_date >= ${TODAY}), 0)::int AS sellable,
+            p.generic_name, p.manufacturer, p.dosage_form, p.strength, p.pack_size, p.attributes,
+            COALESCE(SUM(b.quantity) FILTER (WHERE b.quantity > 0 AND (b.expiry_date IS NULL OR b.expiry_date >= ${TODAY})), 0)::int AS sellable,
             MIN(b.expiry_date) FILTER (WHERE b.quantity > 0 AND b.expiry_date >= ${TODAY})::text AS next_expiry
        FROM products p
        LEFT JOIN batches b ON b.product_id = p.id

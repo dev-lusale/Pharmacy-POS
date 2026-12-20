@@ -60,9 +60,9 @@ await page.fill("input[name=batchNumber]", "B-EARLY");
 await page.fill("input[name=batchQuantity]", "20");
 await page.fill("input[name=expiryDate]", "2027-06-30");
 await page.fill("input[name=purchasePrice]", "10");
-await page.click("button:has-text('Save medicine')");
-await page.waitForSelector("text=Medicine saved.", { timeout: 15000 }).catch(() => {});
-check("add product with batch", await page.getByText("Medicine saved.").isVisible().catch(() => false));
+await page.click("button:has-text('Save product')");
+await page.waitForSelector("text=Product saved.", { timeout: 15000 }).catch(() => {});
+check("add product with batch", await page.getByText("Product saved.").isVisible().catch(() => false));
 
 // Second batch expiring later, plus an expired batch inserted directly (the form correctly refuses expired stock)
 const prod = await db.query("SELECT id, pharmacy_id FROM products WHERE sku = $1", [`PARA-${stamp}`]);
@@ -82,7 +82,7 @@ check("expired batch present in DB", true);
 
 // 4. POS: search, add to cart, quantity beyond stock is blocked
 await page.goto(`${BASE}/pos`);
-await page.fill("input[aria-label='Search medicines']", "Parac");
+await page.fill("input[aria-label='Search products']", "Parac");
 await page.waitForSelector(`button[aria-label='Add Paracetamol 500mg']`, { timeout: 10000 });
 await page.click(`button[aria-label='Add Paracetamol 500mg']`);
 const cartQtyText = await page.locator("text=Cart (1)").isVisible().catch(() => false);

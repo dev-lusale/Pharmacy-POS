@@ -2,19 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Minus, Plus, Printer, Search, ShoppingCart, Trash2, CheckCircle2 } from "lucide-react";
-import { checkoutAction, searchProductsAction, type CheckoutResult } from "@/app/actions/pos";
+import { checkoutAction, searchProductsAction, type CheckoutResult, type SearchResult } from "@/app/actions/pos";
 import { Card, buttonClass, buttonGhostClass, inputClass } from "@/components/ui";
 import { formatMoney } from "@/lib/format";
 
-type Product = {
-  id: string;
-  name: string;
-  sku: string;
-  barcode: string | null;
-  selling_price: string;
-  prescription_class: string;
-  available: number;
+/** Serialisable business settings the terminal needs. Built on the server from the business type. */
+export type PosBusinessConfig = {
+  label: string;
+  prescriptionCheck: boolean;
+  buyerCategories: string[];
 };
+
+type Product = SearchResult;
 
 type CartLine = { product: Product; quantity: number };
 
@@ -29,18 +28,29 @@ const METHODS: { value: PaymentRow["method"]; label: string }[] = [
 
 const toNgwee = (value: number) => Math.round(value * 100);
 
+type ReceiptState = Extract<CheckoutResult, { ok: true }> & {
+  lines: CartLine[];
+  discount: number;
+  taxAmount: number;
+  subtotal: number;
+  at: string;
+  buyerName?: string;
+};
+
 export function PosTerminal({
   currency,
   taxEnabled,
   taxRate,
   cashier,
   pharmacyName,
+  business,
 }: {
   currency: string;
   taxEnabled: boolean;
   taxRate: number;
   cashier: string;
   pharmacyName: string;
+  business: PosBusinessConfig;
 }) {
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<Product[]>([]);
@@ -48,11 +58,16 @@ export function PosTerminal({
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discount, setDiscount] = useState("0");
   const [payments, setPayments] = useState<PaymentRow[]>([{ id: 1, method: "cash", amount: "", reference: "" }]);
+  const [buyerName, setBuyerName] = useState("");
+  const [prescriptionChecked, setPrescriptionChecked] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<Extract<CheckoutResult, { ok: true }> & { lines: CartLine[]; discount: number; taxAmount: number; subtotal: number; at: string } | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptState | null>(null);
   const [paying, startPayment] = useTransition();
   const searchRef = useRef<HTMLInputElement>(null);
   const nextId = useRef(2);
+
+  const cartNeedsPrescription = cart.some((l) => l.product.prescription_class !== "otc");
+  const cartNeedsBuyer = cart.some((l) => l.product.needsBuyer);
 
   // Search as the cashier types. Also matches a scanned barcode, which arrives as typed input.
   useEffect(() => {
@@ -64,7 +79,7 @@ export function PosTerminal({
     const handle = setTimeout(() => {
       startSearch(async () => {
         const rows = await searchProductsAction(q);
-        setResults(rows as Product[]);
+        setResults(rows);
       });
     }, 180);
     return () => clearTimeout(handle);
@@ -137,11 +152,18 @@ export function PosTerminal({
 
   function checkout() {
     setError(null);
-    if (cart.length === 0) return setError("Add at least one medicine to the cart.");
+    if (cart.length === 0) return setError("Add at least one item to the cart.");
+    if (cartNeedsPrescription && !prescriptionChecked) {
+      return setError("Confirm that a pharmacist has checked the prescription before selling.");
+    }
+    if (cartNeedsBuyer && !buyerName.trim()) {
+      return setError(`Enter the buyer's name, which ${business.label.toLowerCase()} records need for restricted items.`);
+    }
     if (paidNgwee < totalNgwee) {
       return setError(`Payments are short by ${money(remainingNgwee)}.`);
     }
     const snapshot = { lines: cart, discount: discountNgwee / 100, taxAmount: taxNgwee / 100, subtotal: subtotalNgwee / 100 };
+    const buyer = buyerName.trim() || undefined;
 
     startPayment(async () => {
       const result = await checkoutAction({
@@ -154,6 +176,8 @@ export function PosTerminal({
             reference: p.reference.trim() || undefined,
           })),
         discount: discountNgwee / 100,
+        buyerName: buyer,
+        prescriptionChecked: cartNeedsPrescription ? prescriptionChecked : undefined,
       });
 
       if (!result.ok) {
@@ -163,10 +187,13 @@ export function PosTerminal({
       setReceipt({
         ...result,
         ...snapshot,
+        buyerName: buyer,
         at: new Date().toLocaleString("en-ZA", { timeZone: "Africa/Lusaka" }),
       });
       setCart([]);
       setDiscount("0");
+      setBuyerName("");
+      setPrescriptionChecked(false);
       setPayments([{ id: nextId.current++, method: "cash", amount: "", reference: "" }]);
     });
   }
@@ -182,10 +209,14 @@ export function PosTerminal({
           <p className="text-center text-base font-semibold">{pharmacyName}</p>
           <p className="text-center text-xs text-muted">{receipt.at} · Cashier: {cashier}</p>
           <p className="mt-2 text-center font-mono text-xs">{receipt.reference}</p>
+          {receipt.buyerName && <p className="mt-2 text-center text-xs">Buyer: {receipt.buyerName}</p>}
           <ul className="mt-4 space-y-1.5">
             {receipt.lines.map((l) => (
-              <li key={l.product.id} className="flex justify-between gap-3">
-                <span>{l.quantity} × {l.product.name}</span>
+              <li key={`${l.product.id}-${l.product.name}`} className="flex justify-between gap-3">
+                <span>
+                  {l.quantity} × {l.product.name}
+                  {l.product.details && <span className="block text-xs text-muted">{l.product.details}</span>}
+                </span>
                 <span>{formatMoney((toNgwee(Number(l.product.selling_price)) * l.quantity) / 100, currency)}</span>
               </li>
             ))}
@@ -214,7 +245,7 @@ export function PosTerminal({
   return (
     <div className="grid gap-6 xl:grid-cols-5">
       {/* Product search */}
-      <Card className="xl:col-span-3" title="Find medicines">
+      <Card className="xl:col-span-3" title={`Find items · ${business.label}`}>
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
@@ -228,9 +259,9 @@ export function PosTerminal({
                 addToCart(results[0]);
               }
             }}
-            placeholder="Name, generic name, SKU or scan barcode"
+            placeholder="Name, SKU or scan barcode"
             className={`${inputClass} pl-10`}
-            aria-label="Search medicines"
+            aria-label="Search products"
             autoFocus
           />
         </div>
@@ -239,13 +270,14 @@ export function PosTerminal({
           {searching && <p className="text-sm text-muted">Searching…</p>}
           {!term.trim() && <p className="text-sm text-muted">Type to search. Press Enter to add the first match.</p>}
           {term.trim() && !searching && results.length === 0 && (
-            <p className="text-sm text-muted">No sellable medicine matches “{term.trim()}”.</p>
+            <p className="text-sm text-muted">No sellable item matches “{term.trim()}”.</p>
           )}
           <ul className="divide-y divide-slate-100">
             {results.map((p) => (
               <li key={p.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="truncate font-medium text-ink">{p.name}</p>
+                  {p.details && <p className="truncate text-xs text-muted">{p.details}</p>}
                   <p className="text-xs text-muted">
                     SKU {p.sku}
                     {p.barcode ? ` · ${p.barcode}` : ""} · {p.available} in stock
@@ -278,6 +310,7 @@ export function PosTerminal({
                 <li key={l.product.id} className="flex items-center gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{l.product.name}</p>
+                    {l.product.details && <p className="truncate text-xs text-muted">{l.product.details}</p>}
                     <p className="text-xs text-muted">{formatMoney(l.product.selling_price, currency)} each</p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -322,6 +355,32 @@ export function PosTerminal({
             {taxEnabled && <Row label={`Tax (${taxRate}%)`} value={money(taxNgwee)} />}
             <Row label="Total" value={money(totalNgwee)} bold />
           </div>
+
+          {(cartNeedsBuyer || business.buyerCategories.length > 0) && cartNeedsBuyer && (
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <label htmlFor="buyer" className="mb-1.5 block text-sm font-medium text-ink">Buyer's name (required)</label>
+              <input
+                id="buyer"
+                type="text"
+                value={buyerName}
+                onChange={(e) => setBuyerName(e.target.value)}
+                className={inputClass}
+                placeholder="Full name of the buyer"
+              />
+            </div>
+          )}
+
+          {business.prescriptionCheck && cartNeedsPrescription && (
+            <label className="mt-4 flex items-start gap-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+              <input
+                type="checkbox"
+                checked={prescriptionChecked}
+                onChange={(e) => setPrescriptionChecked(e.target.checked)}
+                className="mt-0.5 h-4 w-4"
+              />
+              <span>A pharmacist has checked the prescription for the prescription items in this cart.</span>
+            </label>
+          )}
         </Card>
 
         <Card title="Payment">

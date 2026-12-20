@@ -24,6 +24,7 @@ export type Session = {
   role: Role;
   pharmacyName: string;
   currency: string;
+  businessType: string;
 };
 
 /* ---------- Passwords (scrypt, salted, constant-time compare) ---------- */
@@ -88,9 +89,10 @@ export async function getSession(): Promise<Session | null> {
     role: Role;
     pharmacy_name: string;
     currency: string;
+    business_type: string;
   }>(
     `SELECT u.id AS user_id, u.pharmacy_id, u.name, u.email, u.role,
-            p.name AS pharmacy_name, p.currency
+            p.name AS pharmacy_name, p.currency, p.business_type
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN pharmacies p ON p.id = u.pharmacy_id
@@ -110,6 +112,7 @@ export async function getSession(): Promise<Session | null> {
     role: row.role,
     pharmacyName: row.pharmacy_name,
     currency: row.currency,
+    businessType: row.business_type,
   };
 }
 

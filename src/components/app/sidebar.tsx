@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { LayoutGrid, Menu, X, LogOut } from "lucide-react";
+import { Menu, X, LogOut } from "lucide-react";
 import { SECTIONS, type SectionKey } from "@/lib/permissions";
 
 type Props = {
@@ -23,8 +23,9 @@ export function AppSidebar({ allowed, pharmacyName, userName, roleLabel, logout 
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between px-5 pb-6 pt-6">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lime-400 text-teal-900">
-            <LayoutGrid className="h-5 w-5" />
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/pharmly-logo.svg" alt="Pharmly logo" className="h-full w-full object-contain" />
           </span>
           <div className="leading-tight">
             <p className="text-base font-semibold text-white">Pharmly</p>
@@ -92,7 +93,7 @@ export function AppSidebar({ allowed, pharmacyName, userName, roleLabel, logout 
         >
           <Menu className="h-5 w-5" />
         </button>
-        <span className="font-semibold text-white">Pharmly</span>
+        <span className="flex items-center gap-2 font-semibold text-white"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white p-0.5"><img src="/brand/pharmly-logo.svg" alt="" className="h-full w-full object-contain" /></span>Pharmly</span>
         <span className="w-9" aria-hidden />
       </header>
 
